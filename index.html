@@ -1,0 +1,1391 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,
+initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>NEON RISE</title>
+<style>
+*{
+ box-sizing:border-box;
+ margin:0;
+ padding:0;
+ -webkit-tap-highlight-color:transparent;
+}
+body{
+ background:#030511;
+ display:flex;
+ justify-content:center;
+ align-items:center;
+ height:100vh;
+ height:100dvh;
+ overflow:hidden;
+ font-family:Arial,sans-serif;
+ color:white;
+ user-select:none;
+}
+#game{
+ position:relative;
+ width:min(100vw,55.5556vh);
+ width:min(100vw,55.5556dvh);
+ aspect-ratio:400/720;
+ overflow:hidden;
+ background:#080b20;
+ touch-action:none;
+ container-type:inline-size;
+ box-shadow:0 0 90px #14225888;
+}
+canvas{
+ width:100%;
+ height:100%;
+ display:block;
+}
+#hud{
+ position:absolute;
+ top:0;
+ left:0;
+ width:100%;
+ padding:5%;
+ display:flex;
+ justify-content:space-between;
+ align-items:flex-start;
+ pointer-events:none;
+}
+#height{
+ font-size:8cqw;
+ font-weight:900;
+ letter-spacing:-1px;
+}
+#best{
+ font-size:3cqw;
+ color:#a5b6d8;
+ margin-top:4px;
+}
+#zone{
+ font-size:2.6cqw;
+ color:#55f6ff;
+ letter-spacing:1px;
+ margin-top:6px;
+}
+#crystals{
+ font-size:4.5cqw;
+ color:#73faff;
+ font-weight:bold;
+}
+#pause{
+ pointer-events:auto;
+ background:#ffffff10;
+ border:1px solid #ffffff30;
+ color:white;
+ border-radius:12px;
+ font-size:5cqw;
+ width:10cqw;
+ height:10cqw;
+ cursor:pointer;
+}
+#menu{
+ position:absolute;
+ inset:0;
+ background:linear-gradient(
+  #06092088,#080c2255,#030518aa
+ );
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ flex-direction:column;
+ text-align:center;
+ padding:7%;
+ z-index:5;
+}
+#menu h1{
+ font-size:15cqw;
+ line-height:.9;
+ font-weight:1000;
+ letter-spacing:-3px;
+ font-style:italic;
+ text-shadow:0 0 35px #00eeff44;
+}
+#menu h1 span{
+ display:block;
+ color:#55fbff;
+}
+#subtitle{
+ margin:5cqw 0;
+ font-size:3.5cqw;
+ letter-spacing:2px;
+ color:#b3c6e8;
+}
+#result{
+ font-size:5cqw;
+ line-height:1.6;
+ margin-bottom:4cqw;
+ color:#ffffff;
+}
+#play{
+ border:0;
+ padding:5cqw 12cqw;
+ border-radius:18px;
+ font-size:5cqw;
+ font-weight:900;
+ color:#071727;
+ background:linear-gradient(110deg,#53fff3,#58abff);
+ box-shadow:0 0 35px #00eaff55;
+ cursor:pointer;
+}
+#play:active{
+ transform:scale(.95);
+}
+#help{
+ font-size:3.3cqw;
+ line-height:1.8;
+ color:#b8c6e0;
+ margin-top:6cqw;
+}
+#boost{
+ position:absolute;
+ bottom:5%;
+ right:5%;
+ width:17cqw;
+ height:17cqw;
+ border-radius:50%;
+ background:#132042cc;
+ color:#56faff;
+ border:2px solid #55faff;
+ font-size:7cqw;
+ box-shadow:0 0 20px #00ffff44;
+ cursor:pointer;
+}
+#boost small{
+ display:block;
+ font-size:2.6cqw;
+}
+#boost.empty{
+ opacity:.35;
+}
+.hidden{
+ display:none!important;
+}
+</style>
+</head>
+<body>
+
+<div id="game">
+ <canvas id="canvas" width="400" height="720"></canvas>
+
+ <div id="hud">
+  <div>
+   <div id="height">0 м</div>
+   <div id="best">РЕКОРД: 0 м</div>
+   <div id="zone">НЕОНОВЫЙ ГОРОД</div>
+  </div>
+  <div id="crystals">◆ 0</div>
+  <button id="pause">Ⅱ</button>
+ </div>
+
+ <button id="boost" class="empty">
+  ⚡<small id="energy">0/5</small>
+ </button>
+
+ <div id="menu">
+  <h1 id="title">NEON<span>RISE</span></h1>
+  <div id="subtitle">ВЫШЕ ГРАНИЦ</div>
+  <div id="result"></div>
+  <button id="play">ИГРАТЬ</button>
+  <div id="help">
+   Удерживай левую или правую сторону экрана<br>
+   На компьютере — A / D или стрелки<br>
+   Собери 5 кристаллов для рывка ⚡<br>
+   Пробел — активировать рывок
+  </div>
+ </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $("canvas");
+const ctx = canvas.getContext("2d");
+const W = 400, H = 720;
+const ratio = Math.min(devicePixelRatio || 1, 2);
+
+canvas.width = W * ratio;
+canvas.height = H * ratio;
+ctx.scale(ratio,ratio);
+
+const rand = (a,b) => a + Math.random()*(b-a);
+const clamp = (v,a,b) => Math.max(a,Math.min(v,b));
+
+let player, platforms, particles;
+let camera, highest, score, best = 0;
+let crystals, energy, time = 0;
+let state = "menu";
+let lastPlatform;
+let touchDirection = 0;
+let activePointer = null;
+let keys = {};
+let audio;
+
+try{
+ best = Number(localStorage.getItem("neonRiseBest")) || 0;
+}catch(e){}
+
+const stars = Array.from({length:110},()=>({
+ x:rand(0,W),
+ y:rand(0,H),
+ r:rand(.3,1.8),
+ speed:rand(.04,.35),
+ phase:rand(0,6)
+}));
+
+const buildings = Array.from({length:17},(_,i)=>({
+ x:i*27-10,
+ h:rand(40,190),
+ w:rand(22,35)
+}));
+
+function sound(freq,duration=.09,type="sine",volume=.035){
+ if(!audio || audio.state!=="running") return;
+ const osc=audio.createOscillator();
+ const gain=audio.createGain();
+ osc.type=type;
+ osc.frequency.value=freq;
+ osc.frequency.exponentialRampToValueAtTime(
+  freq*1.4,audio.currentTime+duration
+ );
+ gain.gain.setValueAtTime(volume,audio.currentTime);
+ gain.gain.exponentialRampToValueAtTime(
+  .001,audio.currentTime+duration
+ );
+ osc.connect(gain);
+ gain.connect(audio.destination);
+ osc.start();
+ osc.stop(audio.currentTime+duration);
+}
+
+function reset(){
+ player={
+  x:200,y:108,vx:0,vy:820,
+  tilt:0,boost:0
+ };
+ platforms=[];
+ particles=[];
+ camera=0;
+ highest=108;
+ score=0;
+ crystals=0;
+ energy=0;
+ keys={};
+ touchDirection=0;
+ activePointer=null;
+
+ lastPlatform={
+  x:200,base:200,y:108,
+  w:115,type:"normal",
+  broken:false,gem:false
+ };
+ platforms.push(lastPlatform);
+
+ while(lastPlatform.y<900) generate();
+ updateHUD();
+}
+
+function generate(){
+ const difficulty=Math.min(1,lastPlatform.y/35000);
+ const gap=rand(76,103+20*difficulty);
+ const y=lastPlatform.y+gap;
+ const width=rand(79,99)-difficulty*21;
+
+ const direction=Math.random()<.5?-1:1;
+
+ let x=lastPlatform.base+
+       direction*rand(55,115+10*difficulty);
+
+ x=clamp(x,55,W-55);
+
+ let type="normal";
+ const roll=Math.random();
+
+ if(y>750 && roll<.14+.12*difficulty){
+  type="moving";
+ }else if(roll>.89){
+  type="spring";
+ }
+
+ const p={
+  x,base:x,y,w:width,type,
+  phase:rand(0,6.28),
+  broken:false,
+  gem:Math.random()<.39
+ };
+
+ platforms.push(p);
+ lastPlatform=p;
+
+ // Дополнительные хрупкие платформы.
+ if(y>1200 && Math.random()<.26){
+  platforms.push({
+   x:x<200?330:70,
+   base:x<200?330:70,
+   y:y-35,w:60,
+   type:"fragile",
+   broken:false,gem:false
+  });
+ }
+}
+
+function burst(x,y,color,n=12){
+ for(let i=0;i<n;i++){
+  particles.push({
+   x,y,
+   vx:rand(-140,140),
+   vy:rand(-90,190),
+   life:rand(.2,.65),
+   color,
+   size:rand(1,4)
+  });
+ }
+}
+
+function getZone(){
+ if(score<500)
+  return ["НЕОНОВЫЙ ГОРОД","#080d29","#32185e"];
+ if(score<1500)
+  return ["СТРАТОСФЕРА","#071531","#164a79"];
+ if(score<3000)
+  return ["ОТКРЫТЫЙ КОСМОС","#030817","#181843"];
+ if(score<5000)
+  return ["ТУМАННОСТЬ","#140729","#601b61"];
+ return ["БЕСКОНЕЧНОСТЬ","#020411","#123c4a"];
+}
+
+function updateHUD(){
+ $("height").textContent=score+" м";
+ $("best").textContent="РЕКОРД: "+Math.max(best,score)+" м";
+ $("crystals").textContent="◆ "+crystals;
+ $("energy").textContent=energy+"/5";
+ $("boost").classList.toggle("empty",energy<5);
+ $("zone").textContent=getZone()[0];
+}
+
+function activateBoost(){
+ if(state!=="playing" || energy<5) return;
+
+ energy=0;
+ player.vy=1450;
+ player.boost=.67;
+
+ burst(player.x,player.y,"#44ffff",32);
+ sound(170,.4,"sawtooth",.025);
+ updateHUD();
+}
+
+function update(dt){
+ let dir=touchDirection;
+
+ if(keys.ArrowLeft || keys.KeyA) dir=-1;
+ if(keys.ArrowRight || keys.KeyD) dir=1;
+
+ player.vx+=(dir*330-player.vx)*
+             Math.min(1,dt*14);
+
+ player.x+=player.vx*dt;
+
+ if(player.x<-14) player.x=W+14;
+ if(player.x>W+14) player.x=-14;
+
+ player.tilt=player.vx/1200;
+
+ const oldY=player.y;
+ player.vy-=2000*dt;
+ player.y+=player.vy*dt;
+ player.boost=Math.max(0,player.boost-dt);
+
+ for(const p of platforms){
+  if(p.broken) continue;
+
+  if(p.type==="moving"){
+   p.x=p.base+Math.sin(time*1.75+p.phase)*21;
+  }
+
+  if(p.gem){
+   const dx=player.x-p.x;
+   const dy=player.y+15-(p.y+34);
+
+   if(dx*dx+dy*dy<28*28){
+    p.gem=false;
+    crystals++;
+    energy=Math.min(5,energy+1);
+    burst(p.x,p.y+34,"#6affff",15);
+    sound(950,.15);
+    updateHUD();
+   }
+  }
+ }
+
+ if(player.vy<=0){
+  let landing=null;
+
+  for(const p of platforms){
+   if(p.broken) continue;
+
+   if(
+    oldY>=p.y &&
+    player.y<=p.y &&
+    Math.abs(player.x-p.x)<p.w/2+10
+   ){
+    if(!landing || p.y>landing.y) landing=p;
+   }
+  }
+
+  if(landing){
+   player.y=landing.y;
+
+   if(landing.type==="spring"){
+    player.vy=1140;
+    burst(player.x,player.y,"#ffcd58",24);
+    sound(620,.2);
+   }else{
+    player.vy=820;
+    burst(player.x,player.y,"#52ffe0",8);
+    sound(310,.08);
+   }
+
+   if(landing.type==="fragile"){
+    landing.broken=true;
+    burst(landing.x,landing.y,"#ff5e93",20);
+   }
+  }
+ }
+
+ if(player.boost>0){
+  burst(player.x,player.y,"#42eaff",2);
+ }
+
+ highest=Math.max(highest,player.y);
+ camera=Math.max(camera,player.y-395);
+
+ const newScore=Math.floor((highest-108)/10);
+
+ if(newScore!==score){
+  score=newScore;
+  updateHUD();
+ }
+
+ while(lastPlatform.y<camera+H+190){
+  generate();
+ }
+
+ platforms=platforms.filter(
+  p=>p.y>camera-100 && !p.broken
+ );
+
+ for(const p of particles){
+  p.x+=p.vx*dt;
+  p.y+=p.vy*dt;
+  p.vy-=360*dt;
+  p.life-=dt;
+ }
+
+ particles=particles.filter(p=>p.life>0);
+
+ if(player.y<camera-45) gameOver();
+}
+
+function rounded(x,y,w,h,r,color){
+ ctx.fillStyle=color;
+ ctx.beginPath();
+ ctx.roundRect(x,y,w,h,r);
+ ctx.fill();
+}
+
+function glow(color,amount){
+ ctx.shadowColor=color;
+ ctx.shadowBlur=amount;
+}
+
+function noGlow(){
+ ctx.shadowBlur=0;
+}
+
+function background(){
+ const zone=getZone();
+ const gradient=ctx.createLinearGradient(0,0,0,H);
+
+ gradient.addColorStop(0,zone[1]);
+ gradient.addColorStop(1,zone[2]);
+
+ ctx.fillStyle=gradient;
+ ctx.fillRect(0,0,W,H);
+
+ // Мягкое сияние туманности.
+ const nebula=ctx.createRadialGradient(
+  300,250,0,300,250,270
+ );
+ nebula.addColorStop(0,"#7354ff25");
+ nebula.addColorStop(1,"#7354ff00");
+ ctx.fillStyle=nebula;
+ ctx.fillRect(0,0,W,H);
+
+ for(const s of stars){
+  const y=(s.y+camera*s.speed)%H;
+  ctx.globalAlpha=.55+.35*Math.sin(time*2+s.phase);
+  ctx.fillStyle="#d9f8ff";
+  ctx.beginPath();
+  ctx.arc(s.x,y,s.r,0,Math.PI*2);
+  ctx.fill();
+ }
+ ctx.globalAlpha=1;
+
+ // Далёкая планета.
+ const planetY=150+(camera*.045)%950;
+ if(planetY<H+100){
+  const pg=ctx.createLinearGradient(
+   250,planetY-65,350,planetY+65
+  );
+  pg.addColorStop(0,"#947bff");
+  pg.addColorStop(1,"#182151");
+
+  ctx.globalAlpha=.42;
+  glow("#757bff",25);
+  ctx.fillStyle=pg;
+  ctx.beginPath();
+  ctx.arc(305,planetY,65,0,Math.PI*2);
+  ctx.fill();
+  noGlow();
+
+  ctx.strokeStyle="#a3aaff88";
+  ctx.lineWidth=3;
+  ctx.beginPath();
+  ctx.ellipse(
+   305,planetY,99,18,-.3,0,Math.PI*2
+  );
+  ctx.stroke();
+  ctx.globalAlpha=1;
+ }
+
+ // Силуэты города постепенно исчезают.
+ const cityOffset=camera*.18;
+
+ if(cityOffset<220){
+  for(const b of buildings){
+   const y=H-b.h+cityOffset;
+   ctx.fillStyle="#0a102e";
+   ctx.fillRect(b.x,y,b.w,b.h);
+
+   for(let j=8;j<b.h;j+=13){
+    if((j+b.x)%4===0) continue;
+    ctx.fillStyle="#46c9ff44";
+    ctx.fillRect(b.x+6,y+j,4,6);
+    ctx.fillRect(b.x+15,y+j,4,6);
+   }
+  }
+ }
+}
+
+function drawPlatform(p){
+ const y=H-p.y+camera;
+ if(y<-40 || y>H+30) return;
+
+ let color="#4dffcf";
+
+ if(p.type==="moving") color="#b887ff";
+ if(p.type==="spring") color="#ffd05d";
+ if(p.type==="fragile") color="#ff5b91";
+
+ const x=p.x-p.w/2;
+
+ glow(color,13);
+ rounded(x,y,p.w,9,5,color);
+ noGlow();
+
+ rounded(x+3,y+4,p.w-6,9,4,"#172847");
+ rounded(x+5,y+1,p.w-10,2,2,"#ffffffaa");
+
+ if(p.type==="moving"){
+  ctx.fillStyle=color;
+  ctx.font="bold 13px Arial";
+  ctx.textAlign="center";
+  ctx.fillText("‹    ›",p.x,y-5);
+ }
+
+ if(p.type==="spring"){
+  glow(color,10);
+  rounded(p.x-15,y-8,30,8,3,color);
+  rounded(p.x-10,y-13,20,4,2,"#fff4a4");
+  noGlow();
+ }
+
+ if(p.type==="fragile"){
+  ctx.strokeStyle="#501d42";
+  ctx.lineWidth=2;
+  ctx.beginPath();
+  ctx.moveTo(p.x-5,y);
+  ctx.lineTo(p.x+2,y+5);
+  ctx.lineTo(p.x-3,y+10);
+  ctx.stroke();
+ }
+
+ if(p.gem){
+  const gy=y-34+Math.sin(time*3+p.x)*3;
+
+  ctx.save();
+  ctx.translate(p.x,gy);
+  ctx.scale(.8+.2*Math.sin(time*2),1);
+
+  glow("#48faff",15);
+  ctx.fillStyle="#52efff";
+  ctx.beginPath();
+  ctx.moveTo(0,-11);
+  ctx.lineTo(8,0);
+  ctx.lineTo(0,11);
+  ctx.lineTo(-8,0);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle="#eaffff";
+  ctx.beginPath();
+  ctx.moveTo(0,-9);
+  ctx.lineTo(3,0);
+  ctx.lineTo(-5,0);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
+  noGlow();
+ }
+}
+
+function drawPlayer(){
+ const y=H-player.y+camera;
+
+ ctx.save();
+ ctx.translate(player.x,y-18);
+ ctx.rotate(player.tilt);
+
+ // Реактивная тяга.
+ if(player.vy>80){
+  const flame=player.boost>0?
+    rand(38,65):rand(7,18);
+
+  glow("#39eaff",15);
+
+  ctx.fillStyle="#47dfff";
+  ctx.beginPath();
+  ctx.moveTo(-7,13);
+  ctx.lineTo(0,13+flame);
+  ctx.lineTo(7,13);
+  ctx.fill();
+
+  ctx.fillStyle="#ffffff";
+  ctx.beginPath();
+  ctx.moveTo(-3,13);
+  ctx.lineTo(0,13+flame*.65);
+  ctx.lineTo(3,13);
+  ctx.fill();
+  noGlow();
+ }
+
+ // Ноги.
+ rounded(-12,10,9,8,4,"#8eabcf");
+ rounded(3,10,9,8,4,"#8eabcf");
+
+ // Руки.
+ rounded(-20,-3,7,15,4,"#b3cbee");
+ rounded(13,-3,7,15,4,"#b3cbee");
+
+ // Корпус.
+ rounded(-13,-9,26,24,9,"#dceaff");
+ rounded(-10,-6,20,18,7,"#a6bfe6");
+
+ // Энергетическое ядро.
+ glow("#21faff",8);
+ rounded(-4,0,8,7,3,"#26edff");
+ noGlow();
+
+ // Антенна.
+ rounded(-1,-26,2,8,1,"#d6e9ff");
+
+ glow("#53faff",8);
+ rounded(-3,-29,6,6,3,"#53faff");
+ noGlow();
+
+ // Шлем.
+ rounded(-18,-22,36,24,10,"#f4f8ff");
+ rounded(-15,-19,30,18,8,"#101d39");
+
+ // Глаза.
+ glow("#44faff",9);
+ const blink=Math.sin(time*2.7)>.989?2:8;
+ rounded(-9,-14,5,blink,2,"#55ffff");
+ rounded(4,-14,5,blink,2,"#55ffff");
+ noGlow();
+
+ ctx.restore();
+}
+
+function render(){
+ background();
+
+ for(const p of platforms) drawPlatform(p);
+
+ for(const p of particles){
+  ctx.globalAlpha=clamp(p.life*3,0,1);
+  ctx.fillStyle=p.color;
+  ctx.beginPath();
+  ctx.arc(
+   p.x,H-p.y+camera,p.size,0,Math.PI*2
+  );
+  ctx.fill();
+ }
+
+ ctx.globalAlpha=1;
+ drawPlayer();
+}
+
+function gameOver(){
+ state="over";
+ const record=score>best;
+ best=Math.max(score,best);
+
+ try{
+  localStorage.setItem("neonRiseBest",best);
+ }catch(e){}
+
+ sound(90,.45,"triangle");
+ $("title").innerHTML="GAME<span>OVER</span>";
+ $("subtitle").textContent=
+  record?"НОВЫЙ РЕКОРД!":"ЕЩЁ ОДИН ПРЫЖОК?";
+ $("result").innerHTML=
+  "Высота: "+score+" м<br>"+
+  "Рекорд: "+best+" м<br>"+
+  "◆ "+crystals;
+ $("play").textContent="ЗАНОВО";
+ $("menu").classList.remove("hidden");
+}
+
+function pauseGame(){
+ if(state!=="playing") return;
+
+ state="paused";
+ keys={};
+ touchDirection=0;
+ activePointer=null;
+
+ $("title").innerHTML="ПАУ<span>ЗА</span>";
+ $("subtitle").textContent="ОТДОХНИ НЕМНОГО";
+ $("result").textContent=score+" м";
+ $("play").textContent="ПРОДОЛЖИТЬ";
+ $("menu").classList.remove("hidden");
+}
+
+function start(){
+ try{
+  if(!audio){
+   audio=new (window.AudioContext ||
+      window.webkitAudioContext)();
+  }
+  audio.resume();
+ }catch(e){}
+
+ if(state!=="paused") reset();
+
+ state="playing";
+ $("menu").classList.add("hidden");
+ sound(500,.15);
+}
+
+$("play").addEventListener("click",start);
+$("pause").addEventListener("click",pauseGame);
+$("boost").addEventListener("pointerdown",e=>{
+ e.preventDefault();
+ activateBoost();
+});
+
+function setDirection(e){
+ const rect=canvas.getBoundingClientRect();
+ touchDirection=
+  e.clientX<rect.left+rect.width/2?-1:1;
+}
+
+canvas.addEventListener("pointerdown",e=>{
+ if(state!=="playing") return;
+ activePointer=e.pointerId;
+ canvas.setPointerCapture(e.pointerId);
+ setDirection(e);
+});
+
+canvas.addEventListener("pointermove",e=>{
+ if(activePointer===e.pointerId) setDirection(e);
+});
+
+function release(e){
+ if(activePointer===e.pointerId){
+  activePointer=null;
+  touchDirection=0;
+ }
+}
+
+canvas.addEventListener("pointerup",release);
+canvas.addEventListener("pointercancel",release);
+canvas.addEventListener("lostpointercapture",release);
+
+window.addEventListener("keydown",e=>{
+ if(["ArrowLeft","ArrowRight","Space"].includes(e.code)){
+  e.preventDefault();
+ }
+
+ keys[e.code]=true;
+
+ if(e.code==="Space" && !e.repeat) activateBoost();
+
+ if(e.code==="Escape" && !e.repeat){
+  if(state==="playing") pauseGame();
+  else if(state==="paused") start();
+ }
+
+ if(e.code==="Enter" && state!=="playing") start();
+});
+
+window.addEventListener("keyup",e=>{
+ keys[e.code]=false;
+});
+
+window.addEventListener("blur",pauseGame);
+
+document.addEventListener("visibilitychange",()=>{
+ if(document.hidden) pauseGame();
+});
+
+reset();
+
+let previous=performance.now();
+let accumulator=0;
+const step=1/120;
+
+function loop(now){
+ const dt=Math.min(.05,(now-previous)/1000);
+ previous=now;
+
+ if(state==="playing"){
+  accumulator+=dt;
+  while(accumulator>=step && state==="playing"){
+   time+=step;
+   update(step);
+   accumulator-=step;
+  }
+ }else{
+  accumulator=0;
+  if(state==="menu") time+=dt;
+ }
+
+ render();
+ requestAnimationFrame(loop);
+}
+
+requestAnimationFrame(loop);
+</script>
+
+<style>
+#mobileSettings {
+ position:absolute;
+ inset:0;
+ z-index:30;
+ background:#05091aef;
+ backdrop-filter:blur(16px);
+ padding:8%;
+ display:flex;
+ flex-direction:column;
+ justify-content:center;
+ gap:4cqw;
+}
+
+#mobileSettings h2 {
+ font-size:7cqw;
+ color:#61ffff;
+ text-align:center;
+ margin-bottom:4cqw;
+}
+
+.mobileBtn {
+ width:100%;
+ padding:3.5cqw;
+ border-radius:14px;
+ border:1px solid #52eaff66;
+ background:#152344;
+ color:white;
+ font-size:4cqw;
+ font-weight:bold;
+ cursor:pointer;
+}
+
+.mobileBtn.selected {
+ background:linear-gradient(120deg,#36ffe0,#46aaff);
+ color:#071426;
+ box-shadow:0 0 20px #35ffff40;
+}
+
+.mobileBtn:active {
+ transform:scale(.97);
+}
+
+#mobileActions {
+ display:flex;
+ gap:2cqw;
+ width:100%;
+ margin-top:4cqw;
+}
+
+#mobileActions button {
+ font-size:3.3cqw;
+ padding:3cqw 1cqw;
+}
+
+.mobileLabel {
+ font-size:3.6cqw;
+ color:#b4c7e8;
+}
+
+#sensitivity {
+ width:100%;
+ accent-color:#55ffff;
+}
+
+#sensorStatus {
+ color:#6fffe4;
+ font-size:3.2cqw;
+ text-align:center;
+ min-height:4cqw;
+}
+
+#bankDisplay {
+ color:#65efff;
+ font-size:4cqw;
+ font-weight:bold;
+ margin:2cqw 0;
+}
+
+#mobileToast {
+ position:absolute;
+ bottom:17%;
+ left:8%;
+ width:84%;
+ text-align:center;
+ padding:3cqw;
+ border-radius:12px;
+ background:#101e3df5;
+ color:#8affed;
+ font-size:3.3cqw;
+ z-index:50;
+ pointer-events:none;
+}
+</style>
+
+<div id="mobileSettings" class="hidden">
+ <h2>⚙ НАСТРОЙКИ</h2>
+
+ <div class="mobileLabel">УПРАВЛЕНИЕ</div>
+
+ <button class="mobileBtn" id="touchMode">
+  👆 Касания экрана
+ </button>
+
+ <button class="mobileBtn" id="tiltMode">
+  📱 Наклон телефона
+ </button>
+
+ <div class="mobileLabel">
+  Чувствительность:
+  <span id="sensitivityValue">65%</span>
+ </div>
+
+ <input type="range" id="sensitivity"
+ min="10" max="100" value="65">
+
+ <button class="mobileBtn" id="calibrate">
+  🎯 Калибровка
+ </button>
+
+ <button class="mobileBtn" id="vibrationToggle">
+  📳 Вибрация: ВКЛ
+ </button>
+
+ <div id="sensorStatus"></div>
+
+ <button class="mobileBtn selected" id="closeSettings">
+  ГОТОВО
+ </button>
+</div>
+
+<div id="mobileToast" class="hidden"></div>
+
+<script>
+(() => {
+ const game = document.getElementById("game");
+ const panel = document.getElementById("mobileSettings");
+ const toastBox = document.getElementById("mobileToast");
+
+ game.appendChild(panel);
+ game.appendChild(toastBox);
+
+ function read(key, fallback) {
+  try {
+   const value = localStorage.getItem("nr_" + key);
+   return value === null ? fallback : JSON.parse(value);
+  } catch {
+   return fallback;
+  }
+ }
+
+ function save(key, value) {
+  try {
+   localStorage.setItem(
+    "nr_" + key,
+    JSON.stringify(value)
+   );
+  } catch {}
+ }
+
+ let preferredMode = read("mode", "touch");
+ let mode = "touch";
+ let sensitivity = read("sensitivity", 65);
+ let vibration = read("vibration", true);
+ let bank = Number(read("bank", 0)) || 0;
+
+ let angle = 0;
+ let neutral = 0;
+ let filtered = 0;
+ let lastSensor = 0;
+ let sensorReady = false;
+ let waiting = false;
+ let listenerInstalled = false;
+ let timeout;
+ let toastTimer;
+
+ const actions = document.createElement("div");
+ actions.id = "mobileActions";
+
+ actions.innerHTML = `
+  <button class="mobileBtn" id="openSettings">
+   ⚙ Настройки
+  </button>
+  <button class="mobileBtn" id="shareGame">
+   📤 Поделиться
+  </button>
+ `;
+
+ const bankDisplay = document.createElement("div");
+ bankDisplay.id = "bankDisplay";
+
+ const menu = document.getElementById("menu");
+ const playButton = document.getElementById("play");
+
+ menu.insertBefore(bankDisplay, playButton);
+ playButton.after(actions);
+
+ function updateBank() {
+  bankDisplay.textContent = "◆ " + bank + " кристаллов";
+ }
+
+ function toast(message) {
+  clearTimeout(toastTimer);
+  toastBox.textContent = message;
+  toastBox.classList.remove("hidden");
+
+  toastTimer = setTimeout(() => {
+   toastBox.classList.add("hidden");
+  }, 2800);
+ }
+
+ function status(message) {
+  document.getElementById("sensorStatus")
+   .textContent = message;
+ }
+
+ function refreshSettings() {
+  document.getElementById("touchMode")
+   .classList.toggle("selected", mode === "touch");
+
+  document.getElementById("tiltMode")
+   .classList.toggle("selected", mode === "tilt");
+
+  document.getElementById("sensitivity")
+   .value = sensitivity;
+
+  document.getElementById("sensitivityValue")
+   .textContent = sensitivity + "%";
+
+  document.getElementById("vibrationToggle")
+   .textContent = "📳 Вибрация: " +
+    (vibration ? "ВКЛ" : "ВЫКЛ");
+ }
+
+ function vibrate(milliseconds) {
+  if (vibration && navigator.vibrate) {
+   try {
+    navigator.vibrate(milliseconds);
+   } catch {}
+  }
+ }
+
+ function useTouch(remember = true) {
+  clearTimeout(timeout);
+  waiting = false;
+  mode = "touch";
+  touchDirection = 0;
+  filtered = 0;
+
+  if (remember) {
+   preferredMode = "touch";
+   save("mode", "touch");
+  }
+
+  refreshSettings();
+ }
+
+ function sensorEvent(event) {
+  if (typeof event.gamma !== "number") return;
+
+  angle = event.gamma;
+  lastSensor = performance.now();
+  sensorReady = true;
+
+  if (waiting) {
+   waiting = false;
+   clearTimeout(timeout);
+
+   neutral = angle;
+   filtered = 0;
+   mode = "tilt";
+   preferredMode = "tilt";
+
+   save("mode", "tilt");
+   status("Датчики подключены ✓");
+   refreshSettings();
+   vibrate(30);
+  }
+ }
+
+ async function enableTilt() {
+  if (!window.isSecureContext) {
+   status("Для датчиков открой игру по HTTPS.");
+   useTouch(false);
+   return;
+  }
+
+  if (!window.DeviceOrientationEvent) {
+   status("Датчики не поддерживаются.");
+   useTouch(false);
+   return;
+  }
+
+  try {
+   if (
+    typeof DeviceOrientationEvent.requestPermission
+    === "function"
+   ) {
+    const permission =
+     await DeviceOrientationEvent.requestPermission();
+
+    if (permission !== "granted") {
+     status("Разрешение не предоставлено.");
+     useTouch(false);
+     return;
+    }
+   }
+
+   if (!listenerInstalled) {
+    window.addEventListener(
+     "deviceorientation",
+     sensorEvent
+    );
+    listenerInstalled = true;
+   }
+
+   waiting = true;
+   status("Держи телефон в удобном положении…");
+
+   clearTimeout(timeout);
+
+   timeout = setTimeout(() => {
+    if (waiting) {
+     useTouch(false);
+     status("Нет данных датчика. Включены касания.");
+    }
+   }, 3500);
+
+  } catch {
+   useTouch(false);
+   status("Используется сенсорное управление.");
+  }
+ }
+
+ document.getElementById("openSettings")
+  .addEventListener("click", () => {
+   panel.classList.remove("hidden");
+   refreshSettings();
+
+   if (preferredMode === "tilt" && mode !== "tilt") {
+    status("Нажми «Наклон телефона» для подключения.");
+   }
+  });
+
+ document.getElementById("closeSettings")
+  .addEventListener("click", () => {
+   panel.classList.add("hidden");
+  });
+
+ document.getElementById("touchMode")
+  .addEventListener("click", () => {
+   useTouch();
+   status("Управление касаниями включено.");
+  });
+
+ document.getElementById("tiltMode")
+  .addEventListener("click", enableTilt);
+
+ document.getElementById("calibrate")
+  .addEventListener("click", () => {
+   if (
+    mode !== "tilt" ||
+    !sensorReady ||
+    performance.now() - lastSensor > 2000
+   ) {
+    status("Сначала включи управление наклоном.");
+    return;
+   }
+
+   neutral = angle;
+   filtered = 0;
+   vibrate(35);
+   status("Калибровка завершена ✓");
+  });
+
+ document.getElementById("sensitivity")
+  .addEventListener("input", event => {
+   sensitivity = Number(event.target.value);
+   save("sensitivity", sensitivity);
+   refreshSettings();
+  });
+
+ document.getElementById("vibrationToggle")
+  .addEventListener("click", () => {
+   vibration = !vibration;
+   save("vibration", vibration);
+   refreshSettings();
+   vibrate(30);
+  });
+
+ // Подключение к физике исходной игры.
+ const originalUpdate = update;
+
+ update = function(dt) {
+  if (mode === "tilt") {
+   if (performance.now() - lastSensor > 2500) {
+    useTouch(false);
+    toast("Датчик недоступен. Включены касания.");
+   } else {
+    let difference = angle - neutral;
+
+    if (Math.abs(difference) < 2) {
+     difference = 0;
+    }
+
+    const strength = 34 - sensitivity * 0.25;
+
+    const target = Math.max(
+     -1,
+     Math.min(1, difference / strength)
+    );
+
+    filtered +=
+     (target - filtered) * Math.min(1, dt * 14);
+
+    touchDirection = filtered;
+   }
+  }
+
+  const previousCrystals = crystals;
+  const previousVelocity = player.vy;
+
+  originalUpdate(dt);
+
+  if (crystals > previousCrystals) {
+   bank += crystals - previousCrystals;
+   save("bank", bank);
+   updateBank();
+   vibrate(14);
+  }
+
+  if (
+   previousVelocity <= 0 &&
+   player.vy > 0 &&
+   state === "playing"
+  ) {
+   vibrate(player.vy > 1000 ? 30 : 8);
+  }
+ };
+
+ const originalGameOver = gameOver;
+
+ gameOver = function() {
+  originalGameOver();
+  updateBank();
+  vibrate(100);
+ };
+
+ async function share() {
+  const result = Math.max(best, score);
+
+  const message =
+   "⚡ NEON RISE\n\n" +
+   "🤖 Мой рекорд: " + result + " м\n" +
+   "💎 Собрано кристаллов: " + bank + "\n\n" +
+   "Сможешь побить мой рекорд? 🚀";
+
+  const hosted =
+   location.protocol === "https:";
+
+  const url = hosted ? location.href : "";
+
+  const shareData = {
+   title: "NEON RISE",
+   text: message
+  };
+
+  if (hosted) shareData.url = url;
+
+  try {
+   if (navigator.share) {
+    await navigator.share(shareData);
+    return;
+   }
+  } catch (error) {
+   if (error.name === "AbortError") return;
+  }
+
+  try {
+   await navigator.clipboard.writeText(
+    message + (url ? "\n" + url : "")
+   );
+   toast("Результат скопирован!");
+  } catch {
+   window.prompt(
+    "Скопируй сообщение:",
+    message + (url ? "\n" + url : "")
+   );
+  }
+ }
+
+ document.getElementById("shareGame")
+  .addEventListener("click", share);
+
+ updateBank();
+ refreshSettings();
+
+ if (preferredMode === "tilt") {
+  toast("Включи наклон в настройках для доступа к датчикам.");
+ }
+})();
+</script>
+
+</body>
+</html>
